@@ -1,0 +1,419 @@
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local RemotesEvent = ReplicatedStorage:WaitForChild("RemotesEvent")
+local OpenPetEvent = RemotesEvent:WaitForChild("OpenPetEvent")
+local SellPetEvent = RemotesEvent:WaitForChild("SellPetEvent")
+
+local KEEP_PET = "Space Dragon"
+local AutoEnabled = false
+local spinCount = 0
+local sellCount = 0
+local spinThread = nil
+local sellThread = nil
+local SpinDelay = 0.05
+
+-- =====================================================
+-- [ SKIP ANIMATION - DESTROY EFFECT FRAMES AGAD ]
+-- =====================================================
+
+-- I-destroy agad kapag lumabas ang animation frames
+PlayerGui.DescendantAdded:Connect(function(obj)
+    if obj.Name == "EffectFrame" or
+       obj.Name == "NewItemFrame" or
+       obj.Name == "EffectImage" or
+       obj.Name == "effctimage" or
+       obj.Name == "rotationLabel" or
+       obj.Name == "upground" or
+       obj.Name == "correct" or
+       obj.Name == "itemimg" then
+        pcall(function()
+            obj.Visible = false
+            obj:Destroy()
+        end)
+    end
+end)
+
+-- I-hook ang TweenService para i-skip lahat ng pet animations
+local mt = getrawmetatable(game)
+local oldNamecall = mt.__namecall
+setreadonly(mt, false)
+mt.__namecall = newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+    if method == "Create" and self == TweenService then
+        local args = {...}
+        local obj = args[1]
+        if obj then
+            local ok, name = pcall(function() return obj.Name:lower() end)
+            if ok and (
+                name:find("effect") or
+                name:find("pet") or
+                name:find("open") or
+                name:find("reveal") or
+                name:find("lucky") or
+                name:find("result") or
+                name:find("spin") or
+                name:find("item") or
+                name:find("rotation")
+            ) then
+                local be = Instance.new("BindableEvent")
+                local fakeTween = {
+                    Play      = function() be:Fire() end,
+                    Cancel    = function() end,
+                    Pause     = function() end,
+                    Completed = be.Event
+                }
+                return fakeTween
+            end
+        end
+    end
+    return oldNamecall(self, ...)
+end)
+setreadonly(mt, true)
+
+-- =====================================================
+-- [ UI ]
+-- =====================================================
+if PlayerGui:FindFirstChild("AutoPetsUI") then
+    PlayerGui:FindFirstChild("AutoPetsUI"):Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AutoPetsUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = PlayerGui
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0, 275, 0, 420)
+Frame.Position = UDim2.new(0, 10, 0.1, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Draggable = true
+Frame.Parent = ScreenGui
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 14)
+local sk = Instance.new("UIStroke", Frame)
+sk.Color = Color3.fromRGB(255, 130, 0)
+sk.Thickness = 2
+
+-- Title
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 48)
+TitleBar.BackgroundColor3 = Color3.fromRGB(255, 120, 0)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = Frame
+Instance.new("UICorner", TitleBar).CornerRadius = UDim.new(0, 14)
+local TitleFix = Instance.new("Frame")
+TitleFix.Size = UDim2.new(1, 0, 0.5, 0)
+TitleFix.Position = UDim2.new(0, 0, 0.5, 0)
+TitleFix.BackgroundColor3 = Color3.fromRGB(255, 120, 0)
+TitleFix.BorderSizePixel = 0
+TitleFix.Parent = TitleBar
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, 0, 1, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "🐾 AUTO PETS v4.2"
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextScaled = true
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.Parent = TitleBar
+
+-- Safe + Anim label
+local KeepLabel = Instance.new("TextLabel")
+KeepLabel.Size = UDim2.new(1,-16,0,26)
+KeepLabel.Position = UDim2.new(0,8,0,53)
+KeepLabel.BackgroundTransparency = 1
+KeepLabel.Text = "🛡️ SAFE: "..KEEP_PET.." | ⚡ NO ANIM"
+KeepLabel.TextColor3 = Color3.fromRGB(100,220,255)
+KeepLabel.TextScaled = true
+KeepLabel.Font = Enum.Font.GothamBold
+KeepLabel.Parent = Frame
+
+local Div = Instance.new("Frame")
+Div.Size = UDim2.new(0.9,0,0,1)
+Div.Position = UDim2.new(0.05,0,0,83)
+Div.BackgroundColor3 = Color3.fromRGB(255,120,0)
+Div.BorderSizePixel = 0
+Div.Parent = Frame
+
+-- Status
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1,-16,0,28)
+StatusLabel.Position = UDim2.new(0,8,0,90)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "Status: ⛔ OFF"
+StatusLabel.TextColor3 = Color3.fromRGB(255,80,80)
+StatusLabel.TextScaled = true
+StatusLabel.Font = Enum.Font.GothamBold
+StatusLabel.Parent = Frame
+
+-- Spin count
+local SpinLabel = Instance.new("TextLabel")
+SpinLabel.Size = UDim2.new(1,-16,0,24)
+SpinLabel.Position = UDim2.new(0,8,0,122)
+SpinLabel.BackgroundTransparency = 1
+SpinLabel.Text = "🎰 Spins: 0"
+SpinLabel.TextColor3 = Color3.fromRGB(255,210,80)
+SpinLabel.TextScaled = true
+SpinLabel.Font = Enum.Font.Gotham
+SpinLabel.Parent = Frame
+
+-- Sell count
+local SellLabel = Instance.new("TextLabel")
+SellLabel.Size = UDim2.new(1,-16,0,24)
+SellLabel.Position = UDim2.new(0,8,0,148)
+SellLabel.BackgroundTransparency = 1
+SellLabel.Text = "💰 Sold: 0"
+SellLabel.TextColor3 = Color3.fromRGB(150,255,150)
+SellLabel.TextScaled = true
+SellLabel.Font = Enum.Font.Gotham
+SellLabel.Parent = Frame
+
+-- Last sold
+local LastSoldLabel = Instance.new("TextLabel")
+LastSoldLabel.Size = UDim2.new(1,-16,0,24)
+LastSoldLabel.Position = UDim2.new(0,8,0,174)
+LastSoldLabel.BackgroundTransparency = 1
+LastSoldLabel.Text = "Last Sold: —"
+LastSoldLabel.TextColor3 = Color3.fromRGB(255,150,150)
+LastSoldLabel.TextScaled = true
+LastSoldLabel.Font = Enum.Font.Gotham
+LastSoldLabel.Parent = Frame
+
+-- Coins spent
+local CoinsLabel = Instance.new("TextLabel")
+CoinsLabel.Size = UDim2.new(1,-16,0,24)
+CoinsLabel.Position = UDim2.new(0,8,0,200)
+CoinsLabel.BackgroundTransparency = 1
+CoinsLabel.Text = "Coins Spent: 0"
+CoinsLabel.TextColor3 = Color3.fromRGB(255,180,80)
+CoinsLabel.TextScaled = true
+CoinsLabel.Font = Enum.Font.Gotham
+CoinsLabel.Parent = Frame
+
+local Div2 = Instance.new("Frame")
+Div2.Size = UDim2.new(0.9,0,0,1)
+Div2.Position = UDim2.new(0.05,0,0,230)
+Div2.BackgroundColor3 = Color3.fromRGB(255,120,0)
+Div2.BorderSizePixel = 0
+Div2.Parent = Frame
+
+-- START/STOP Button
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(0.88,0,0,60)
+ToggleBtn.Position = UDim2.new(0.06,0,0,240)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(50,200,80)
+ToggleBtn.Text = "▶  START\n(SPIN + SELL SABAY)"
+ToggleBtn.TextColor3 = Color3.fromRGB(255,255,255)
+ToggleBtn.TextScaled = true
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.BorderSizePixel = 0
+ToggleBtn.Parent = Frame
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0,10)
+
+-- Speed Button
+local SpeedBtn = Instance.new("TextButton")
+SpeedBtn.Size = UDim2.new(0.88,0,0,38)
+SpeedBtn.Position = UDim2.new(0.06,0,0,312)
+SpeedBtn.BackgroundColor3 = Color3.fromRGB(40,40,65)
+SpeedBtn.Text = "⚡ Spin Speed: TURBO (0.05s)"
+SpeedBtn.TextColor3 = Color3.fromRGB(150,200,255)
+SpeedBtn.TextScaled = true
+SpeedBtn.Font = Enum.Font.Gotham
+SpeedBtn.BorderSizePixel = 0
+SpeedBtn.Parent = Frame
+Instance.new("UICorner", SpeedBtn).CornerRadius = UDim.new(0,10)
+
+-- Space Dragon Status
+local FoundBtn = Instance.new("TextButton")
+FoundBtn.Size = UDim2.new(0.88,0,0,38)
+FoundBtn.Position = UDim2.new(0.06,0,0,360)
+FoundBtn.BackgroundColor3 = Color3.fromRGB(60,0,120)
+FoundBtn.Text = "🐉 Space Dragon: Searching..."
+FoundBtn.TextColor3 = Color3.fromRGB(255,255,255)
+FoundBtn.TextScaled = true
+FoundBtn.Font = Enum.Font.GothamBold
+FoundBtn.BorderSizePixel = 0
+FoundBtn.Active = false
+FoundBtn.Parent = Frame
+Instance.new("UICorner", FoundBtn).CornerRadius = UDim.new(0,10)
+
+local Credits = Instance.new("TextLabel")
+Credits.Size = UDim2.new(1,0,0,20)
+Credits.Position = UDim2.new(0,0,1,-22)
+Credits.BackgroundTransparency = 1
+Credits.Text = "🛡️ Space Dragon SAFE | v4.2 NO ANIM"
+Credits.TextColor3 = Color3.fromRGB(80,80,100)
+Credits.TextScaled = true
+Credits.Font = Enum.Font.Gotham
+Credits.Parent = Frame
+
+-- =====================================================
+-- [ SPEED TOGGLE ]
+-- =====================================================
+local speedMode = 3
+local speedModes = {
+    {label = "⚡ Spin Speed: NORMAL (0.5s)", delay = 0.5},
+    {label = "⚡ Spin Speed: FAST   (0.2s)", delay = 0.2},
+    {label = "⚡ Spin Speed: TURBO  (0.05s)", delay = 0.05},
+    {label = "⚡ Spin Speed: MAX    (0s)",    delay = 0},
+}
+SpeedBtn.MouseButton1Click:Connect(function()
+    speedMode = speedMode % #speedModes + 1
+    SpinDelay = speedModes[speedMode].delay
+    SpeedBtn.Text = speedModes[speedMode].label
+end)
+
+-- =====================================================
+-- [ SPACE DRAGON DETECTOR ]
+-- =====================================================
+local spaceDragonFound = false
+
+local function CheckSpaceDragon()
+    local searchTargets = {
+        LocalPlayer,
+        LocalPlayer.Character,
+        workspace:FindFirstChild(LocalPlayer.Name),
+    }
+    for _, target in pairs(searchTargets) do
+        if target then
+            for _, obj in pairs(target:GetDescendants()) do
+                if obj.Name == KEEP_PET then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- =====================================================
+-- [ FIND PETS TO SELL ]
+-- =====================================================
+local petKeywords = {
+    "Violet Fury", "Ragehorn", "RedHorn",
+    "Leviathos", "Abyss Titan"
+}
+
+local function FindPetsToSell()
+    local petsToSell = {}
+    local searchTargets = {
+        LocalPlayer,
+        LocalPlayer.Character,
+        workspace:FindFirstChild(LocalPlayer.Name),
+    }
+    for _, target in pairs(searchTargets) do
+        if target then
+            for _, obj in pairs(target:GetDescendants()) do
+                for _, petName in pairs(petKeywords) do
+                    if obj.Name == petName and obj.Name ~= KEEP_PET then
+                        table.insert(petsToSell, obj)
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return petsToSell
+end
+
+-- =====================================================
+-- [ SPIN LOOP ]
+-- =====================================================
+local function StartSpinLoop()
+    spinThread = task.spawn(function()
+        while AutoEnabled do
+            pcall(function()
+                OpenPetEvent:FireServer("mythic")
+                spinCount = spinCount + 1
+                SpinLabel.Text = "🎰 Spins: " .. spinCount
+                CoinsLabel.Text = "Coins Spent: " .. (spinCount * 500000)
+            end)
+
+            -- Check Space Dragon
+            if not spaceDragonFound and CheckSpaceDragon() then
+                spaceDragonFound = true
+                FoundBtn.Text = "🐉 SPACE DRAGON NAKUHA! 🎉"
+                FoundBtn.BackgroundColor3 = Color3.fromRGB(255,180,0)
+                game:GetService("StarterGui"):SetCore("SendNotification", {
+                    Title = "🐉 SPACE DRAGON NAKUHA!!!",
+                    Text  = "Congrats! Hindi siya mabebenta! 🛡️",
+                    Duration = 10,
+                })
+            end
+
+            task.wait(SpinDelay)
+        end
+    end)
+end
+
+-- =====================================================
+-- [ SELL LOOP ]
+-- =====================================================
+local function StartSellLoop()
+    sellThread = task.spawn(function()
+        while AutoEnabled do
+            local pets = FindPetsToSell()
+            for _, petObj in pairs(pets) do
+                if not AutoEnabled then break end
+                if petObj and petObj.Name ~= KEEP_PET then
+                    pcall(function()
+                        SellPetEvent:FireServer(petObj)
+                        sellCount = sellCount + 1
+                        SellLabel.Text = "💰 Sold: " .. sellCount
+                        LastSoldLabel.Text = "Last Sold: " .. petObj.Name
+                    end)
+                    task.wait(0)
+                end
+            end
+            task.wait(0.1)
+        end
+    end)
+end
+
+-- =====================================================
+-- [ TOGGLE BUTTON ]
+-- =====================================================
+ToggleBtn.MouseButton1Click:Connect(function()
+    AutoEnabled = not AutoEnabled
+
+    if AutoEnabled then
+        ToggleBtn.Text = "⏹  STOP\n(SPIN + SELL)"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(180,50,50)
+        StatusLabel.Text = "Status: ✅ SPIN + SELL SABAY!"
+        StatusLabel.TextColor3 = Color3.fromRGB(80,255,120)
+
+        StartSpinLoop()
+        StartSellLoop()
+
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "🐾 v4.2 ON! WALANG ANIM! 🚀",
+            Text  = "Spin + Sell + No Animation!",
+            Duration = 3,
+        })
+    else
+        if spinThread then task.cancel(spinThread) spinThread = nil end
+        if sellThread then task.cancel(sellThread) sellThread = nil end
+
+        ToggleBtn.Text = "▶  START\n(SPIN + SELL SABAY)"
+        ToggleBtn.BackgroundColor3 = Color3.fromRGB(50,200,80)
+        StatusLabel.Text = "Status: ⛔ OFF"
+        StatusLabel.TextColor3 = Color3.fromRGB(255,80,80)
+
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "🐾 STOPPED!",
+            Text  = "Spins: "..spinCount.." | Sold: "..sellCount,
+            Duration = 4,
+        })
+    end
+end)
+
+-- Startup
+game:GetService("StarterGui"):SetCore("SendNotification", {
+    Title = "🐾 AutoPets v4.2 ✅",
+    Text  = "WALANG ANIM + SABAY MODE! 🚀",
+    Duration = 4,
+})
